@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Draft names</title>
+<link rel="stylesheet" href="/dashboard.css">
+<style>
+  body{ padding-bottom:60px; }
+  main{ padding-top:10px; }
+  h1{ font-weight:400; font-size:30px; margin:26px 0 4px; text-align:center; }
+  .intro{ max-width:760px; margin:0 auto 18px; color:var(--dim); text-align:center; }
+  .bar{ display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; justify-content:center; margin-bottom:20px; }
+  select, input[type=text], .btn{ font:15px var(--serif); color:var(--ink); background:var(--panel2);
+    border:1px solid var(--rule2); border-radius:4px; padding:7px 10px; }
+  .btn{ cursor:pointer; }
+  .btn.go{ border-color:var(--ok); color:var(--ok); }
+  .btn:disabled{ opacity:.4; cursor:default; }
+  .party{ border-top:1px solid var(--rule); padding:14px 0 6px; }
+  .party h2{ font-weight:400; font-size:21px; margin:0 0 10px; }
+  .party h2 small{ color:var(--dim); font-size:14px; margin-left:10px; }
+  .card{ background:var(--panel); border:1px solid var(--rule); border-radius:6px; padding:14px; margin-bottom:14px;
+    display:grid; grid-template-columns:200px minmax(0,1fr); gap:16px; }
+  .card.confirmed{ border-color:var(--ok); } .card.dismissed{ opacity:.55; }
+  .face{ width:200px; height:200px; overflow:hidden; position:relative; background:#000; border-radius:4px; }
+  .face img{ position:absolute; max-width:none; }
+  .card.noface{ grid-template-columns:1fr; }
+  .why{ color:var(--dim); font-size:14.5px; margin:6px 0 10px; }
+  .why b{ color:var(--gilt); font-weight:400; }
+  .shots{ display:flex; flex-wrap:wrap; gap:8px; }
+  .shot{ font-size:13px; color:var(--dim); background:var(--panel2); border-radius:4px; padding:5px; }
+  .shot .pics{ display:flex; flex-wrap:wrap; gap:3px; }
+  .shot img{ width:130px; height:92px; object-fit:contain; background:#000; display:block; border-radius:3px; }
+  .shot label{ cursor:pointer; display:block; padding-top:4px; }
+  .shot.off img{ opacity:.25; }
+  .row{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:10px; }
+  .row input[type=text]{ width:230px; }
+  .msg{ color:var(--rust); font-size:14px; } .msg.ok{ color:var(--ok); }
+  body.viewer .row{ display:none; }
+  @media (max-width:640px){ .card{ grid-template-columns:1fr; } .shot img{ width:96px; height:70px; } }
+</style>
+</head>
+<body>
+<main>
+  <p style="margin:14px 0 0"><a href="/">&larr; dashboard</a></p>
+  <h1>Draft names</h1>
+  <p class="intro">Each card is one raccoon as the rig grouped it that night. Each box is one
+    sighting: its first, best and last photo. Untick any that isn't the same animal, fix the name,
+    and confirm. Until you confirm, nothing here is a real
+    name.</p>
+  <div class="bar">
+    <label>Night <select id="night"></select></label>
+    <label><input type="checkbox" id="done"> show decided cards</label>
+  </div>
+  <datalist id="names"></datalist>
+  <div id="cards" aria-live="polite"></div>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const el=(tag,cls,text)=>{ const e=document.createElement(tag); if(cls) e.className=cls; if(text!=null) e.textContent=text; return e; };
+const media=p=>'/media/'+p.split('/').map(encodeURIComponent).join('/');
+const clock=t=>new Date(t).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'});
+const day=n=>new Date(n+'T12:00').toLocaleDateString([], {weekday:'short',month:'short',day:'numeric'});
+// Same token and name tag the dashboard keeps, so signing in there covers this page.
+const auth=()=>{ const t=localStorage.getItem('cc-operator-token'); return t?{'X-Operator-Token':t}:{}; };
+let state=null;
+
+async function post(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...auth()},
+    body:JSON.stringify({...body,logged_by:localStorage.getItem('cc-labeler')||undefined})});
+  const j=await r.json().catch(()=>({error:'the rig did not answer properly'}));
+  if(!r.ok) throw new Error(j.error||('error '+r.status));
+  return j;
+}
+
+function why(c){
+  const p=el('p','why'), s=c.suggestion, l=c.link;
+  if(c.status==='confirmed'){ p.append(el('b',null,c.name),' confirmed.'); return p; }
+  if(c.status==='dismissed'){ p.textContent='Set aside: not one animal, or not worth naming.'; return p; }
+  p.append('Suggested: ', el('b',null,(s.basis==='draft'?'':'maybe ')+s.name), '. ');
+  if(s.basis==='confirmed') p.append(`You confirmed that name on ${day(s.via)}, ${s.hops===1?'one link':s.hops+' links'} away${s.weak?', through a weak link':''}. `);
+  if(s.basis==='hint') p.append(`A hunch, not a match${c.hint_note?': '+c.hint_note:''}. `);
+  if(l) p.append(`${l.weak?'Weak link':'Linked'} to ${day(c.link_night)} (look ${l.sim.toFixed(2)}; same ${l.cues.join(', ')}). `);
+  else p.append('Not linked to an earlier night. ');
+  if(c.size!=null) p.append(`Size next to the largest animal beside it: ${Math.round(c.size*100)}%.`);
+  return p;
+}
+
+function face(c){
+  const f=c.face, box=el('div','face');
+  const [x1,y1,x2,y2]=f.box, k=200/Math.max(x2-x1,y2-y1), img=el('img');
+  img.src=media(f.crop); img.alt='face'; img.loading='lazy';
+  img.style.width=f.w*k+'px'; img.style.left=-x1*k+'px'; img.style.top=-y1*k+'px';
+  box.append(img); return box;
+}
+
+function card(c){
+  const root=el('div','card '+c.status), body=el('div'), off=new Set(), shots=el('div','shots');
+  body.append(why(c));
+  c.pieces.forEach((p,i)=>{
+    const s=el('div','shot'), pics=el('div','pics'), cap=el('label'), tick=el('input');
+    for(const crop of p.crops){
+      const a=el('a'), img=el('img'); a.href=media(crop); a.target='_blank';
+      img.src=a.href; img.alt='raccoon at '+clock(p.t0); img.loading='lazy'; a.append(img); pics.append(a);
+    }
+    tick.type='checkbox'; tick.checked=true; tick.disabled=c.status!=='draft';
+    tick.onchange=()=>{ tick.checked?off.delete(i):off.add(i); s.classList.toggle('off',!tick.checked); };
+    cap.append(tick,` ${clock(p.t0)} to ${clock(p.t1)}, ${p.n} photos`);
+    s.append(pics,cap); shots.append(s);
+  });
+  const row=el('div','row'), msg=el('span','msg');
+  const act=async(btn,path,extra)=>{
+    btn.disabled=true; msg.className='msg'; msg.textContent='';
+    try{
+      const r=await post(path,{card:c.id,...extra});
+      const kept=Object.entries(r.kept||{}).map(([n,k])=>`${k} already named ${n}`).join(', ');
+      await load(state.night, kept&&`Confirmed ${r.name}; left alone: ${kept}.`);
+    }catch(e){ msg.textContent=e.message; btn.disabled=false; }
+  };
+  if(c.status==='draft'){
+    const name=el('input'), ok=el('button','btn go','Confirm'), no=el('button','btn','Not one animal');
+    name.type='text'; name.value=c.suggestion.name; name.setAttribute('list','names');
+    name.setAttribute('aria-label','Name');
+    ok.onclick=()=>act(ok,'/api/drafts/confirm',{name:name.value,pieces:c.pieces.map((_,i)=>i).filter(i=>!off.has(i))});
+    no.onclick=()=>act(no,'/api/drafts/dismiss',{});
+    row.append(name,ok,no);
+  }else{
+    const u=el('button','btn','Undo'); u.onclick=()=>act(u,'/api/drafts/undo',{}); row.append(u);
+  }
+  row.append(msg); body.append(shots,row); if(c.face) root.append(face(c)); else root.classList.add('noface');
+  root.append(body);
+  return root;
+}
+
+function draw(note){
+  const out=$('cards'), parties=new Map(); out.replaceChildren();
+  if(note) out.append(el('p','msg ok',note));
+  if(!state.nights.length){ out.append(el('p','intro','No drafts yet. The nightly batch writes them.')); return; }
+  for(const c of state.cards){
+    if(c.status!=='draft' && !$('done').checked) continue;
+    const k=c.source+'|'+c.party_t0+'|'+c.group; if(!parties.has(k)) parties.set(k,[]); parties.get(k).push(c);
+  }
+  if(!parties.size) out.append(el('p','intro','Every card for this night is decided.'));
+  // Families and groups first: they carry the most to go on.
+  for(const cs of [...parties.values()].sort((a,b)=>b[0].headcount-a[0].headcount||a[0].t0.localeCompare(b[0].t0))){
+    const p=el('section','party'), c=cs[0], h=el('h2',null,(c.family?'Family ':c.headcount>1?'Group ':'Solo ')+c.group);
+    h.append(el('small',null,`first seen ${clock(c.party_t0)}${c.headcount>1?`, up to ${c.headcount} in one frame`:''}`));
+    p.append(h,...cs.map(card)); out.append(p);
+  }
+}
+
+async function load(night,note){
+  const r=await fetch('/api/drafts'+(night?'?night='+encodeURIComponent(night):''),{headers:auth()});
+  state=await r.json();
+  if(!r.ok){ $('cards').replaceChildren(el('p','msg',state.error||'could not load the drafts')); return; }
+  document.body.classList.toggle('viewer',!state.operator);
+  $('night').replaceChildren(...state.nights.map(n=>{ const o=el('option',null,`${day(n.night)} (${n.open} of ${n.cards} open)`); o.value=n.night; return o; }));
+  if(state.night) $('night').value=state.night;
+  $('names').replaceChildren(...state.names.map(n=>{ const o=el('option'); o.value=n; return o; }));
+  draw(note);
+}
+$('night').onchange=e=>load(e.target.value);
+$('done').onchange=()=>draw();
+load(new URLSearchParams(location.search).get('night'));
+</script>
+</body>
+</html>

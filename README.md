@@ -902,12 +902,36 @@ The same calls work from the CLI:
 .\.venv\Scripts\python.exe individuals.py --confirm 1014 Stan  # confirm one visit
 ```
 
+### Draft names (`draftnames.py`)
+
+The nightly batch also groups each finished night's raccoons into animals, links them to the last
+three nights where it can, and suggests a name for each on the dashboard's **Draft Names** page
+(`/drafts`): a name you confirmed on a linked night, somebody's hunch ("maybe Scar"), or a
+placeholder like *Family 3 mom*. **Nothing on that page is an identity until you press Confirm.**
+Drafts live in `draft_names.db`, the nightly step opens `backyard.db` read-only, and Confirm labels
+only the sightings you left ticked. Undo restores what was there before.
+
+Expect few links. Similarity on the yard camera follows the spot in the yard as well as the animal,
+so a link needs a strong look match **and** three of: same company, same headcount, same size role,
+similar arrival time. The first 20 nights (December 2026, no confirmed names yet) gave 8 links across
+389 cards. Links to the night before came up about five times as often as the same linker makes by
+accident between nights 8 or more apart; links across two or three nights only about twice as
+often, so those are marked weak. "Mom" only means the largest animal seen beside clearly smaller
+ones.
+
+```powershell
+.\.venv\Scripts\python.exe draftnames.py --night 2026-12-10 --redo   # again, if nothing is decided
+.\.venv\Scripts\python.exe draftnames.py --hint 481546 Scar          # a hunch, by detection id
+.\.venv\Scripts\python.exe draftnames.py --grade                     # suggestions vs your answers
+```
+
 ### Keeping it automatic (the nightly batch + auto-assign)
 
 Suggestions are only as fresh as the vectors behind them, so the nightly batch
 (`run_clipmotion.bat`) keeps the whole loop fed without you thinking about it: visit stamping →
 motion tracks for new clips → still embeddings (all species, down to the 0.5 suggestion gate) →
-clip-tracklet embeddings → solo-track linking → **the eval gate** → **auto-assign**. Every step is
+clip-tracklet embeddings → solo-track linking → **the eval gate** → **auto-assign** → draft names.
+Every step is
 resumable, so schedule it daily (like the backup task, no admin needed):
 
 ```powershell
