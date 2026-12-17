@@ -21,7 +21,8 @@ import individuals
 import reidqueue
 import web
 
-NOW = datetime.now().astimezone()
+# 9 AM, not the real clock: nights split at noon, and after ~19:00 these visits straddled it.
+NOW = (datetime.now().astimezone() - timedelta(days=1)).replace(hour=9, minute=0)
 
 
 def _at(days_ago: float, minutes: float = 0.0) -> str:
