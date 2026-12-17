@@ -49,7 +49,12 @@ REM                                was unsure of, in SHADOW: answers go to
 REM                                second_opinion.db and nothing reads them yet.
 REM                                Network only, no GPU. Does nothing unless
 REM                                second_opinion_nightly is on in config_local.py.
-REM   8) warm the dashboard's re-ID queue cache -- the first Individuals-tab
+REM   8) draftnames.py --nightly -- group each finished night's raccoons and
+REM                                suggest names on the dashboard's /drafts page.
+REM                                CPU only, reads backyard.db, writes only
+REM                                draft_names.db; a person's Confirm is what
+REM                                makes a label.
+REM   9) warm the dashboard's re-ID queue cache -- the first Individuals-tab
 REM                                visit after a big night otherwise eats the
 REM                                full rebuild at the browser (measured 24s on
 REM                                2026-08-08). Rig down = curl fails = fine.
@@ -167,6 +172,9 @@ if "%EVAL_SKIP%"=="1" (
 echo [%date% %time%] Claude second opinion on the last day's uncertain crops...
 ".venv\Scripts\python.exe" secondopinion.py --nightly
 if errorlevel 1 (echo [%date% %time%]   *** secondopinion FAILED -- continuing with the remaining steps) else (echo [%date% %time%]   secondopinion ok)
+echo [%date% %time%] drafting names for finished nights...
+".venv\Scripts\python.exe" draftnames.py --nightly
+if errorlevel 1 (echo [%date% %time%]   *** draftnames FAILED -- continuing with the remaining steps) else (echo [%date% %time%]   draftnames ok)
 echo [%date% %time%] warming the dashboard re-ID queue cache...
 REM The port is not fixed (web_port, else web_port_fallback): ask mdns.py which one answers.
 set "DASHURL="

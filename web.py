@@ -37,6 +37,7 @@ from pathlib import Path
 import behavior
 import config
 import db
+import draftnames
 import health
 import mdns
 import reel
@@ -1069,6 +1070,18 @@ def make_server(cfg, frame_buffers: dict, control_bridges: dict, zone_store=None
                         self._send(200, "application/javascript; charset=utf-8", js.read_bytes(), _fresh)
                     else:
                         self._send(404, "text/plain", b"dashboard.js missing")
+                elif path == "/drafts":
+                    page = config.ROOT / "drafts.html"
+                    if page.exists():
+                        self._send(200, "text/html; charset=utf-8", page.read_bytes(), _fresh)
+                    else:
+                        self._send(404, "text/plain", b"drafts.html missing")
+                elif path == "/api/drafts":
+                    qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                    out = draftnames.payload(draftnames.sidecar_path(cfg.db_path),
+                                             (qs.get("night") or [None])[0])
+                    out["names"] = sorted(set(out["names"]) | _named_visits(cfg), key=str.casefold)
+                    self._json({**out, "operator": self._is_operator()})
                 elif path == "/api/stats":
                     self._json(_cached(cfg, "stats",
                                        lambda: stats.compute_stats(cfg) or {"total_crops": 0}))
@@ -1356,6 +1369,8 @@ def make_server(cfg, frame_buffers: dict, control_bridges: dict, zone_store=None
                     self._live_sighting(data)
                 elif path == "/api/reid/unblend/label":
                     self._unblend_label(data)
+                elif path in ("/api/drafts/confirm", "/api/drafts/dismiss", "/api/drafts/undo"):
+                    self._draft_action(path.rsplit("/", 1)[-1], data)
                 elif path.startswith("/api/detection/"):
                     self._detection_action(int(path.rsplit("/", 1)[-1]), data)
                 else:
@@ -1578,6 +1593,37 @@ def make_server(cfg, frame_buffers: dict, control_bridges: dict, zone_store=None
                 self._json({"ok": True, "labelled": n, "name": name})
             finally:
                 conn.close()
+
+        def _draft_action(self, action, data):
+            """A person's answer to one draft-name card: {"card": id}, plus {"name", "pieces"} to
+            confirm. Confirm is the only way a draft becomes a label (see draftnames.py)."""
+            try:
+                card = int(data.get("card"))
+                pieces = [int(p) for p in data.get("pieces") or []]
+            except (TypeError, ValueError):
+                self._json({"error": "bad card or pieces"}, code=400)
+                return
+            sidecar = draftnames.sidecar_path(cfg.db_path)
+            if not sidecar.exists():
+                self._json({"error": "no drafts yet"}, code=409)
+                return
+            side = draftnames.open_sidecar(sidecar)
+            conn = db.connect(cfg.db_path)
+            try:
+                out = {}
+                if action == "confirm":
+                    out = draftnames.confirm(conn, side, card, data.get("name"), pieces,
+                                             by=_labeler(data))
+                elif action == "dismiss":
+                    draftnames.dismiss(side, card, by=_labeler(data))
+                else:
+                    out["restored"] = draftnames.undo(conn, side, card)
+                self._json({"ok": True, **out})
+            except draftnames.Refused as e:
+                self._json({"error": str(e)}, code=409)
+            finally:
+                conn.close()
+                side.close()
 
         def _visit_label(self, data):
             """Confirm/correct a visit's SPECIES and/or name its INDIVIDUAL in one call -- the
@@ -2290,6 +2336,18 @@ def _live_now(cfg, source: str | None = None) -> dict:
         finally:
             conn.close()
     return {"visit": visit, "taggable": taggable, "cast": cast, "recent": recent, "source": source}
+
+
+def _named_visits(cfg) -> set:
+    """Names already in use, for the draft page's autocomplete (the visits table is the small one)."""
+    conn = db.connect_readonly(cfg.db_path)
+    if conn is None:
+        return set()
+    try:
+        return {r[0] for r in conn.execute(
+            "SELECT DISTINCT individual_id FROM visits WHERE individual_id IS NOT NULL")}
+    finally:
+        conn.close()
 
 
 def _candidate_labels(cfg) -> list:
